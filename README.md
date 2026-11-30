@@ -4,7 +4,9 @@ The current `main` application is a React/Vite dashboard with an Express API and
 
 **Live status:** not live yet — blocked by an unconfirmed deployment URL, production configuration and security review. No live deployment has been verified. Local development runs at http://localhost:5000.
 
-The [runtime and CI fixes (PR #2)](https://github.com/Amartya2001-droid/campus-safety-hub/pull/2) and [agent instructions/status documentation (PR #3)](https://github.com/Amartya2001-droid/campus-safety-hub/pull/3) are merged. CI passed on current main (`7dde158`): [post-merge run](https://github.com/Amartya2001-droid/campus-safety-hub/actions/runs/42916033687).
+The [runtime and CI fixes (PR #2)](https://github.com/Amartya2001-droid/campus-safety-hub/pull/2) and [agent instructions/status documentation (PR #3)](https://github.com/Amartya2001-droid/campus-safety-hub/pull/3) are merged. Historical CI passed on the Day 1 main revision (`7dde158`): [post-merge run](https://github.com/Amartya2001-droid/campus-safety-hub/actions/runs/42916033687).
+
+**Ship-week release gate (Nov 30, 2026): not shippable yet.** The [test audit (PR #19)](https://github.com/Amartya2001-droid/campus-safety-hub/pull/19) and [patrol/account-cache boundary fix (PR #20)](https://github.com/Amartya2001-droid/campus-safety-hub/pull/20) are merged. The P0 notification/account-isolation slice remains unstarted; broadcast delivery receipts are absent from main. Passing local suites does not clear those gaps or the production security/provisioning gate. Amartya owns production `SECRET_KEY`, `DATABASE_URL`, `SESSION_SECRET`, topology and authorized StarRez/Firebase configuration. See the [final ship note](DAILY-LOG.md#ship-week--day-7--campus-safety-hub) and [Nov 30 evidence](audit/ship-week-day7/results.json).
 
 ## Run locally
 

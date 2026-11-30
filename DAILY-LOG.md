@@ -265,3 +265,65 @@ Will do tomorrow:
 - Start the Day 4 notification/account-isolation regression from latest main after review, one focused verified fix per PR; retain the remaining release gates above.
 
 Live status: **not live yet — blocked by Amartya's production provisioning, security review and deployment URL decision.** This branch contains one bounded fix with its regressions, evidence and report. No self-merge, production change, secret commit or interaction with held PR #1. Stop after posting this report.
+
+## Ship week — Day 7 — campus-safety-hub
+
+Standing rules: branch + PR for every change; tests pass before opening the PR; never commit secrets or invent credentials, licences or metrics; keep README/live status honest; report here, then stop. Never self-merge or touch held PR #1.
+
+Date: Nov 30, 2026. Final day: verification, documentation polish and ship note only. Issues are disabled, so this file is the report destination.
+
+Did:
+
+- Pulled latest main [bf8ad80](https://github.com/Amartya2001-droid/campus-safety-hub/commit/bf8ad80377aeb6fe2a7c338366e58712a133c67b), containing merged [PR #20](https://github.com/Amartya2001-droid/campus-safety-hub/pull/20), and created the fresh `docs/ship-week-day7` branch/worktree. Preserved the separate unfinished receipts candidate without copying or testing it as main.
+- Re-ran PostgreSQL pytest, frontend and Selenium **exactly once each**, against unchanged [main application/tests](https://github.com/Amartya2001-droid/campus-safety-hub/commit/bf8ad80377aeb6fe2a7c338366e58712a133c67b); no retries or suppressed failing attempts. Related gateway, ownership, session, smoke and quality gates also ran once. Recorded [sanitized counts, commands, runtimes, case inventory and raw-report digests](audit/ship-week-day7/results.json). All completed successfully before opening the report PR.
+- Polished documentation only: qualified README's stale reference to an old CI revision as historical, stated the current release gate, and updated the E2E verification note. The [PR #19 audit](https://github.com/Amartya2001-droid/campus-safety-hub/pull/19) and [PR #20 fix](https://github.com/Amartya2001-droid/campus-safety-hub/pull/20) remain the week's substantive merged work. No application, dependency, test or workflow change was made today; the Day 4 P0 notification/account-isolation slice was **not started**.
+
+### Final verification evidence
+
+| Suite/check | Pass | Fail | Error | Skip |
+| --- | ---: | ---: | ---: | ---: |
+| Real-PostgreSQL pytest | 111 | 0 | 0 | 0 |
+| Frontend Vitest, 7 files | 26 | 0 | 0 | 0 |
+| Full Java/Maven/Selenium | 21 | 0 | 0 | 0 |
+| Existing gateway unit tests | 3 | 0 | 0 | 0 |
+| Patrol/account gateway regression | 10 TAP entries | 0 | 0 | 0 |
+| PostgreSQL session regression | 1 | 0 | 0 | 0 |
+| Express smoke, development + production | 2 scenarios | 0 | — | — |
+| FastAPI gateway smoke, development + production | 2 scenarios | 0 | — | — |
+
+The 10 patrol TAP entries include nine subtests plus their parent, not ten independent workflows. Smoke figures count mode scenarios, not assertions. The frontend total retains the original tautological example. No collected case was skipped; absent features/coverage are not counted as skipped or passing tests. Lint (0 errors / 11 existing warnings), frontend typecheck, Vite build and pip check exited 0. Existing Starlette/httpx deprecation, bundle-size and Browserslist warnings remain. No fresh hosted-CI result, complete server typecheck, Functions behavioral integration, dependency security audit or production validation is claimed by these runs.
+
+Actual setup: fresh root `npm ci`; Node 20.20.2/npm 10.8.2; reused the existing Python 3.12.14 test venv with unchanged requirements and a successful pip check; real disposable **PostgreSQL 17.11** restarted with a writable local socket directory; full JDK 21.0.13/Maven 3.9.11; matching headless Chromium/ChromeDriver 156.0.8078.79. Pytest needs `TEST_DATABASE_URL`; gateway/smoke/Selenium need `DATABASE_URL`. Temporary-schema regressions require CREATE/DROP SCHEMA/table permissions, while smoke/E2E initialize and seed data, so these commands must use disposable data. Hosted CI specifies PostgreSQL **16**, not rerun locally. Selenium ran production Express/FastAPI with local HTTPS on ports 5000/8101/5443, runtime-generated disposable accounts/keys/certificate, local-browser-only certificate acceptance and an explicit isolated-container no-sandbox setting; Maven/network TLS verification stayed enabled. Raw reports stay in the execution workspace. Cleanup verified zero temporary users/schemas/patrols/orphan fixture sessions, and the disposable PostgreSQL cluster was stopped. No production data or external account was used.
+
+### Ship note — final verdict: NOT SHIPPABLE YET
+
+**What merged this week:** [PR #19](https://github.com/Amartya2001-droid/campus-safety-hub/pull/19) established a real test inventory/evidence and prioritized the coverage gaps. [PR #20](https://github.com/Amartya2001-droid/campus-safety-hub/pull/20) fixed patrol check-in history/departure ownership, restricted owner controls in the UI, cleared account query caches on successful login/logout, and added real student/second-student/faculty/safety-official/admin gateway coverage plus role/two-account Selenium regressions. Its failing-before/passing-after evidence is recorded in the Day 2/3 report. The clean FastAPI dashboard, live-map, SOS, escort and stored broadcast publication workflows were already present before this ship week; they are baseline functionality, not new work shipped this week.
+
+**What is live:** nothing has been verified as a live deployment. The tested app runs locally; there is no approved public demo URL. Stored broadcast publication is dashboard-only. No device delivery, push delivery, DND bypass or human-read guarantee is provided or claimed. Broadcast delivery receipts never landed and remain absent from main; the preserved unfinished candidate is not shipped.
+
+**Engineering gates still unfinished:** the **Day 4 P0 notification/account-isolation slice is unstarted**. Notification list/count/read-all/single-read SQL is still global in `server/db.ts`; today's suites do not clear that privacy boundary. Other legacy/fallback access controls, complete patrol lifecycle/concurrency/error recovery, session-secret/demo-account hardening, StarRez password/URL handling, dependency/security review, server typechecking, meaningful Functions integration tests and deployment validation remain incomplete. The secondary configuration-only `StarRez Connected` panel wording still needs correction and is not proof of connectivity. Green collected tests establish the bounded covered behavior; the missing P0/release-gate evidence has **not landed**, so this is **not shippable yet independently of provisioning**. Those engineering gaps are not assigned to Amartya as credential blockers and were not worked on today.
+
+**Owner steps — Amartya, no workarounds:**
+
+| Owner step | Needed decision/provisioning |
+| --- | --- |
+| `SECRET_KEY` | Provision a real production FastAPI signing key through approved secret configuration. |
+| `DATABASE_URL` | Provision/authorize production PostgreSQL access and data/migration policy. |
+| `SESSION_SECRET` | Provision a real stable production gateway session secret; development fallback is not a production approval. |
+| Topology / `FASTAPI_URL` | Approve deployment, HTTPS, proxy/session-cookie settings and private Express → FastAPI → PostgreSQL routing. No production topology was assumed or deployed. |
+| StarRez configuration | Supply/authorize the real service configuration and account access, followed by approved integration/security validation. |
+| Firebase configuration | Supply/authorize project/service configuration and access, followed by rules/Auth/Functions integration validation. Existing files/builds do not prove the service works. |
+| Security review / live URL | Approve the release only after engineering gates pass; decide deployment and provide/confirm the live URL. |
+
+No secret values belong in this file, PRs or chat. Passing tests is not a substitute for these decisions.
+
+Blocked on:
+
+- **Amartya-owned:** the production key/database/session/topology/StarRez/Firebase/security/deployment steps listed above. Live status remains owner-blocked on provisioning and security review.
+- **Engineering:** unstarted P0 notification isolation and the incomplete release-gate evidence above. These independently prevent a ship decision; no provisioning workaround resolves them.
+
+Will do tomorrow:
+
+- No further work scheduled: this is the final ship-week report. Handoff priority is notification/account isolation first, then remaining security/lifecycle gates; receipts follow only after P0 review. Any continuation needs a new brief.
+
+Live status: **not live — owner-blocked on provisioning/security review and an approved deployment URL; not shippable yet.** No self-merge, secret commit, production change or interaction with held PR #1. Stop after posting this report.

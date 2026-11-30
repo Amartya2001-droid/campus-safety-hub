@@ -1,0 +1,280 @@
+{
+  "audit": "Ship week Day 7 final ship note",
+  "date": "2026-11-30",
+  "source_commit": "bf8ad80377aeb6fe2a7c338366e58712a133c67b",
+  "application_changes": "None. All tests/runners unchanged from source_commit; documentation polish only.",
+  "runs": "Each requested suite ran exactly once; no retries or hidden failed attempts.",
+  "setup": {
+    "root_npm_ci": "fresh; exit 0",
+    "node": "20.20.2",
+    "npm": "10.8.2",
+    "python": "3.12.14",
+    "python_environment": "Existing test venv reused; unchanged requirements; pip check exit 0",
+    "postgresql": "17.11, real disposable local cluster restarted with writable Unix socket directory",
+    "ci_postgresql": "16; not rerun locally",
+    "database_requirements": "TEST_DATABASE_URL for pytest; DATABASE_URL for gateway/smoke/E2E; temporary schema/table CREATE/DROP permissions. Smoke/E2E initialize/seed data, so never point to production/shared operational data.",
+    "jdk": "21.0.13",
+    "maven": "3.9.11",
+    "chromium_and_driver": "156.0.8078.79",
+    "ports": [
+      5000,
+      8101,
+      5443
+    ],
+    "browser_mode": "Headless; explicit no-sandbox in isolated container only; temporary local HTTPS certificate accepted only by test browser. Maven/network TLS verification retained.",
+    "fixtures": "Runtime-generated disposable accounts/signing/session keys/certificate; no production credentials or deployment."
+  },
+  "suites": {
+    "pytest": {
+      "collected": 111,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 111
+    },
+    "frontend": {
+      "collected": 26,
+      "passed": 26,
+      "failed": 0,
+      "skipped": 0,
+      "success": true
+    },
+    "selenium": {
+      "collected": 21,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 21
+    },
+    "gateway": {
+      "tests": 3,
+      "pass": 3,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0
+    },
+    "patrol_boundary_gateway": {
+      "tests": 10,
+      "pass": 10,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0
+    },
+    "session_regression": {
+      "tests": 1,
+      "pass": 1,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0
+    }
+  },
+  "smoke_scenarios": {
+    "express": {
+      "development": "pass",
+      "production": "pass"
+    },
+    "fastapi_gateway": {
+      "development": "pass",
+      "production": "pass"
+    }
+  },
+  "quality_gates": {
+    "lint_exit": 0,
+    "lint_errors": 0,
+    "lint_warnings": 11,
+    "frontend_typecheck_exit": 0,
+    "vite_build_exit": 0,
+    "pip_check_exit": 0
+  },
+  "steps": [
+    {
+      "name": "lint",
+      "command": [
+        "npm",
+        "run",
+        "lint"
+      ],
+      "exit_code": 0
+    },
+    {
+      "name": "typecheck",
+      "command": [
+        "npm",
+        "run",
+        "typecheck"
+      ],
+      "exit_code": 0
+    },
+    {
+      "name": "frontend",
+      "command": [
+        "node",
+        "node_modules/vitest/vitest.mjs",
+        "run",
+        "--reporter=json",
+        "--outputFile=/workspace/work/ship-week-day7/vitest.json"
+      ],
+      "exit_code": 0
+    },
+    {
+      "name": "build",
+      "command": [
+        "npm",
+        "run",
+        "build"
+      ],
+      "exit_code": 0
+    },
+    {
+      "name": "pytest",
+      "command": [
+        "/workspace/work/ship-week-day1/venv/bin/python",
+        "-m",
+        "pytest",
+        "backend/tests",
+        "-q",
+        "--junitxml=/workspace/work/ship-week-day7/pytest.xml"
+      ],
+      "exit_code": 0
+    },
+    {
+      "name": "gateway",
+      "command": [
+        "node",
+        "--import",
+        "tsx",
+        "--test",
+        "--test-reporter=tap",
+        "scripts/campus-backend.test.mjs"
+      ],
+      "exit_code": 0
+    },
+    {
+      "name": "boundaries",
+      "command": [
+        "node",
+        "--test",
+        "--test-reporter=tap",
+        "scripts/patrol-boundaries.test.mjs"
+      ],
+      "exit_code": 0
+    },
+    {
+      "name": "session",
+      "command": [
+        "node",
+        "--test",
+        "--test-reporter=tap",
+        "scripts/session-persistence.test.mjs"
+      ],
+      "exit_code": 0
+    },
+    {
+      "name": "smoke-express",
+      "command": [
+        "npm",
+        "run",
+        "test:smoke"
+      ],
+      "exit_code": 0
+    },
+    {
+      "name": "smoke-fastapi",
+      "command": [
+        "node",
+        "scripts/backend-smoke.mjs"
+      ],
+      "exit_code": 0
+    },
+    {
+      "name": "selenium",
+      "command": [
+        "node",
+        "e2e/run-local.mjs"
+      ],
+      "exit_code": 0
+    }
+  ],
+  "selenium_cases": [
+    "escortCanBeAssignedStartedAndCompletedWithoutInventedEta",
+    "logoutInvalidatesSessionAndProtectedRouteReload",
+    "validCredentialsOpenDashboardAndAuthenticateSession",
+    "sosAlertCanBeAssignedAndResolvedThroughDashboard",
+    "switchingStudentAccountsDoesNotReusePrivatePatrolCache",
+    "invalidCredentialsStaySignedOut",
+    "staffCanPublishAndReloadDashboardBroadcastWithoutDeliveryClaims",
+    "campusMapWritesThroughRebuiltBackend",
+    "directSpaRoutesAndRefreshWork(String, String)[1]",
+    "directSpaRoutesAndRefreshWork(String, String)[2]",
+    "directSpaRoutesAndRefreshWork(String, String)[3]",
+    "directSpaRoutesAndRefreshWork(String, String)[4]",
+    "directSpaRoutesAndRefreshWork(String, String)[5]",
+    "directSpaRoutesAndRefreshWork(String, String)[6]",
+    "directSpaRoutesAndRefreshWork(String, String)[7]",
+    "directSpaRoutesAndRefreshWork(String, String)[8]",
+    "sessionSurvivesReloadAndDirectNavigation",
+    "realRolesRespectPatrolReadAndWriteBoundaries(String, String, boolean)[1]",
+    "realRolesRespectPatrolReadAndWriteBoundaries(String, String, boolean)[2]",
+    "realRolesRespectPatrolReadAndWriteBoundaries(String, String, boolean)[3]",
+    "realRolesRespectPatrolReadAndWriteBoundaries(String, String, boolean)[4]"
+  ],
+  "raw_report_sha256": {
+    "pytest.xml": "e9726be2c0f0eb61b1768057d5be20b73db3bcda8fd67fe36abff56e3ddd3841",
+    "vitest.json": "991a8ff68831621fe7e434f9c76af57ace44a0555ad8af6ba25137de1930531f",
+    "gateway.log": "c955f288e1fe92404e6efc1ddd69c8e0dd307fac424e54746a8c8f6f93cc8ea3",
+    "boundaries.log": "483a8bfea3f4e80a2655981d05e06068975d556e2933d28644c29784da44b700",
+    "session.log": "5a01403a67bc28a7b9acd8ec5b96343d980f9a1ca9e01fee4563cf171c2e9f2b",
+    "smoke-express.log": "bbbbf2a7cd202e6bb5a10553339980d48538aca8b80713c1c8c3feee9d98a954",
+    "smoke-fastapi.log": "3b8e7bf2aeea516926f4871af58e77b9b7400cfdefdd7b9bcb6a72b77d57ed06",
+    "selenium.log": "937155bf25b433aa5dc35e99c140ea39a72e05e8c4dca08f92779532c122c21c",
+    "surefire.xml": "808c9acae962dd8ff2705ec8584854b4b232866c1219e2a1b9fee467bc7cc3bd"
+  },
+  "evidence_notes": [
+    "Counts parsed from pytest JUnit XML, Vitest JSON, Surefire XML and Node TAP. Raw reports stay in the execution workspace because they can contain runtime/fixture details.",
+    "10 patrol gateway TAP entries include nine subtests plus their parent. Smoke results are modes/scenarios, not assertion counts.",
+    "Frontend includes the original tautological example. No collected skips; missing features/coverage are not skipped or passing tests.",
+    "Existing lint, Starlette/httpx deprecation, Vite bundle-size and stale Browserslist warnings remain.",
+    "No new hosted-CI result, dependency security audit, Functions integration, complete server typecheck, external-service or production verification is asserted."
+  ],
+  "merged_this_week": [
+    "PR #19: test inventory, evidence and prioritized verification gaps",
+    "PR #20: patrol check-in read/departure ownership, account query-cache isolation, real-role/two-account regressions and report"
+  ],
+  "release_gate": {
+    "verdict": "NOT SHIPPABLE YET",
+    "live_status": "not live; no verified deployment URL",
+    "engineering_unfinished": [
+      "Day 4 P0 notification/account isolation remains unstarted; global list/count/read-state SQL unchanged",
+      "Other legacy access controls and full patrol lifecycle/session hardening still need verification",
+      "Broadcast dashboard delivery receipts absent from main; unfinished candidate excluded",
+      "StarRez configuration-only Connected panel wording remains misleading; real integration unverified",
+      "Dependency/security review, server checking, Functions behavioral and deployment validation remain incomplete"
+    ],
+    "owner_blocked": [
+      "Amartya: production SECRET_KEY",
+      "Amartya: production DATABASE_URL",
+      "Amartya: production SESSION_SECRET",
+      "Amartya: approved topology/HTTPS/proxy/private service routing and FASTAPI_URL",
+      "Amartya: authorized StarRez configuration/access",
+      "Amartya: authorized Firebase project/service configuration/access",
+      "Amartya: security review, deployment authorization and live URL"
+    ]
+  },
+  "guardrails": [
+    "No notification-isolation implementation started",
+    "No interaction with held PR #1",
+    "No self-merge or production change",
+    "No push, device delivery, DND-bypass or human-read guarantee"
+  ],
+  "cleanup": {
+    "temporary_users": 0,
+    "temporary_schemas": 0,
+    "temporary_patrols": 0,
+    "orphan_fixture_sessions": 0,
+    "postgresql_cluster": "stopped after verification",
+    "local_app_tls_processes": "runner exited 0 and cleaned up"
+  }
+}
