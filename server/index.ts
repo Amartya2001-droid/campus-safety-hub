@@ -86,7 +86,8 @@ async function start() {
     if (typeof email !== "string" || email.length > 255 || typeof password !== "string" || !password || password.length > 72 || !["admin","safety_official","student","faculty"].includes(role)) {
       return res.status(400).json({ message: "Email, password, and role are required" });
     }
-    if (!loginThrottle.allow(req.ip || "unknown", email)) {
+    const releaseSuccessfulAttempt = loginThrottle.reserve(req.ip || "unknown", email);
+    if (!releaseSuccessfulAttempt) {
       return res.status(429).json({ message: "Too many login attempts; retry later" });
     }
     const user = await findUserByEmailAndRole(email, role);
@@ -113,6 +114,7 @@ async function start() {
         });
         return;
       }
+      releaseSuccessfulAttempt();
       res.json(safeUser);
     });
   });
