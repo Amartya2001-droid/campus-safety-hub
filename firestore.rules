@@ -9,6 +9,11 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == uid;
     }
 
+    function isStaff() {
+      return isSignedIn() && request.auth.token.keys().hasAny(["role"])
+        && request.auth.token.role in ["admin", "safety_official"];
+    }
+
     function validSeverity(severity) {
       return severity in ["low", "medium", "high", "critical"];
     }
@@ -31,12 +36,13 @@ service cloud.firestore {
 
     match /incidents/{incidentId} {
       allow create: if isSignedIn() && validIncidentPayload(request.resource.data);
-      allow read: if isSignedIn();
-      allow update, delete: if isSignedIn()
+      allow read: if isStaff() || isOwner(resource.data.createdBy);
+      allow update: if isSignedIn()
         && resource.data.createdBy == request.auth.uid
         && request.resource.data.createdBy == resource.data.createdBy
         && request.resource.data.createdAt == resource.data.createdAt
         && validIncidentPayload(request.resource.data);
+      allow delete: if false;
     }
 
     match /escortRequests/{requestId} {
@@ -50,13 +56,14 @@ service cloud.firestore {
         && request.resource.data.notes.size() <= 1000
         && request.resource.data.status == "pending"
         && request.resource.data.requesterUid == request.auth.uid;
-      allow read: if isSignedIn();
+      allow read: if isStaff() || isOwner(resource.data.requesterUid);
       allow update, delete: if false;
     }
 
     match /users/{userId} {
-      allow read, update: if isOwner(userId);
-      allow create: if isOwner(userId);
+      // User profiles and role attributes are backend-managed. Token subcollection remains separately scoped.
+      allow read: if isOwner(userId);
+      allow create, update, delete: if false;
 
       match /tokens/{tokenId} {
         allow create: if isOwner(userId)

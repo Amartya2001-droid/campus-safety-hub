@@ -36,7 +36,7 @@ jobs:
       - run: backend/.venv/bin/python -m pytest backend/tests -q
         env:
           TEST_DATABASE_URL: postgresql://postgres@localhost:5432/postgres
-      - run: node --import tsx --test scripts/campus-backend.test.mjs
+      - run: node --import tsx --test scripts/campus-backend.test.mjs scripts/security-policy.test.mjs
       - run: node --test scripts/session-persistence.test.mjs
       - run: node --test scripts/patrol-boundaries.test.mjs
       - run: npm run test:smoke
@@ -45,3 +45,21 @@ jobs:
           PYTHON: backend/.venv/bin/python
       - run: npm ci && npm run build
         working-directory: functions
+
+  firestore-policy:
+    runs-on: ubuntu-latest
+    env:
+      CI: 'true'
+      FIREBASE_CLI_DISABLE_TELEMETRY: 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: npm ci --ignore-scripts
+      - run: npx --yes firebase-tools@15.40.0 emulators:exec --only firestore --project demo-campus-security "node --test scripts/firestore-policy.test.mjs"

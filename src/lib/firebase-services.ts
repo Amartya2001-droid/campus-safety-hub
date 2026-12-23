@@ -6,6 +6,7 @@ import {
   limit,
   orderBy,
   query,
+  where,
   serverTimestamp,
   setDoc,
 } from "firebase/firestore";
@@ -84,7 +85,13 @@ export async function fetchRecentIncidents() {
   ensureFirebase();
 
   const incidentsRef = collection(db!, "incidents");
-  const incidentsQuery = query(incidentsRef, orderBy("createdAt", "desc"), limit(5));
+  const user = auth!.currentUser;
+  if (!user) throw new Error("Sign in before viewing incidents.");
+  const claims = (await user.getIdTokenResult()).claims;
+  const staff = claims.role === "admin" || claims.role === "safety_official";
+  const incidentsQuery = staff
+    ? query(incidentsRef, orderBy("createdAt", "desc"), limit(5))
+    : query(incidentsRef, where("createdBy", "==", user.uid), orderBy("createdAt", "desc"), limit(5));
   const snapshot = await getDocs(incidentsQuery);
 
   const incidents = snapshot.docs.map((entry) => ({

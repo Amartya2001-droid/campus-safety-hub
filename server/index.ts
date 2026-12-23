@@ -5,15 +5,16 @@ import ConnectPgSimple from "connect-pg-simple";
 import path from "path";
 import { fileURLToPath } from "url";
 import bcrypt from "bcryptjs";
+import { randomBytes } from "node:crypto";
+import { LoginThrottle, requireSessionSecret, isStaff } from "./security.js";
 import {
   initDb, findUserByEmailAndRole, findUserById, getAllUsers, pool,
   getSOSAlerts, createSOSAlert, updateSOSAlertStatus,
   getEscortRequests, createEscortRequest, updateEscortStatus,
   getBroadcastAlerts, createBroadcastAlert,
   getNotifications, getUnreadNotificationCount, createNotification, markNotificationsRead, markNotificationRead,
-  getStarrezConfig, upsertStarrezConfig,
   getPatrolSessions, createPatrolSession, acceptPatrolSession, declinePatrolSession,
-  endPatrolSession, getPatrolCheckins, createPatrolCheckin, departPatrolCheckin, getActivePatrolCount,
+  endPatrolSession, getPatrolCheckins, createPatrolCheckin, departPatrolCheckin,
   getCampusLocations, createCampusLocation, updateCampusLocation, deleteCampusLocation,
 } from "./db.js";
 
@@ -23,18 +24,28 @@ const isProduction = process.env.NODE_ENV === "production";
 declare module "express-session" {
   interface SessionData {
     userId: number;
-    starrezPassword: string;
+    authVersion: number;
   }
 }
 
-function requireAuth(req: express.Request, res: express.Response, next: express.NextFunction) {
-  if (!req.session.userId) {
+async function requireAuth(req: express.Request, res: express.Response, next: express.NextFunction) {
+  if (req.session.authVersion !== 2 || !req.session.userId || !(await findUserById(req.session.userId))) {
     return res.status(401).json({ message: "Not authenticated" });
   }
   next();
 }
 
+const requireStaff: express.RequestHandler = async (req, res, next) => {
+  const user = req.session.authVersion === 2 && req.session.userId ? await findUserById(req.session.userId) : null;
+  if (!user) { res.status(401).json({ message: "Not authenticated" }); return; }
+  if (!isStaff(user.role)) { res.status(403).json({ message: "Staff access required" }); return; }
+  next();
+};
+
 async function start() {
+  const sessionSecret = requireSessionSecret(process.env.SESSION_SECRET, isProduction, () => randomBytes(48).toString("hex"));
+  if (isProduction && process.env.ENABLE_DEMO_ACCOUNTS === "true") throw new Error("Demo accounts are disabled in production");
+  const loginThrottle = new LoginThrottle();
   const mapBackend = campusBackend(findUserById);
   await initDb();
 
@@ -57,13 +68,13 @@ async function start() {
         pool: pool,
         createTableIfMissing: true,
       }),
-      secret: process.env.SESSION_SECRET || "acadia-safe-dev-secret-change-in-prod",
+      secret: sessionSecret,
       resave: false,
       saveUninitialized: false,
       proxy: true,
       cookie: {
         httpOnly: true,
-        sameSite: isProduction ? "none" as const : "lax" as const,
+        sameSite: "lax" as const,
         secure: isProduction,
         maxAge: 24 * 60 * 60 * 1000,
       },
@@ -72,8 +83,12 @@ async function start() {
 
   app.post("/api/login", async (req, res) => {
     const { email, password, role } = req.body;
-    if (!email || !password || !role) {
+    if (typeof email !== "string" || email.length > 255 || typeof password !== "string" || !password || password.length > 72 || !["admin","safety_official","student","faculty"].includes(role)) {
       return res.status(400).json({ message: "Email, password, and role are required" });
+    }
+    const releaseSuccessfulAttempt = loginThrottle.reserve(req.ip || "unknown", email);
+    if (!releaseSuccessfulAttempt) {
+      return res.status(429).json({ message: "Too many login attempts; retry later" });
     }
     const user = await findUserByEmailAndRole(email, role);
     if (!user) {
@@ -83,8 +98,13 @@ async function start() {
     if (!valid) {
       return res.status(401).json({ message: "Invalid credentials" });
     }
+    // Reject legacy seeded credentials even if the account exists.
+    if (await bcrypt.compare("password", user.password_hash)) {
+      return res.status(401).json({ message: "Invalid credentials" });
+    }
+    await new Promise<void>((resolve, reject) => req.session.regenerate(error => error ? reject(error) : resolve()));
     req.session.userId = user.id;
-    req.session.starrezPassword = password;
+    req.session.authVersion = 2;
     const { password_hash, ...safeUser } = user;
     // Do not publish a cookie/success header until PostgreSQL has committed it.
     req.session.save((error) => {
@@ -94,6 +114,7 @@ async function start() {
         });
         return;
       }
+      releaseSuccessfulAttempt();
       res.json(safeUser);
     });
   });
@@ -107,7 +128,7 @@ async function start() {
   });
 
   app.get("/api/me", async (req, res) => {
-    if (!req.session.userId) {
+    if (req.session.authVersion !== 2 || !req.session.userId) {
       return res.status(401).json({ message: "Not authenticated" });
     }
     const user = await findUserById(req.session.userId);
@@ -117,7 +138,7 @@ async function start() {
     return res.json(user);
   });
 
-  app.get("/api/users", requireAuth, async (_req, res) => {
+  app.get("/api/users", requireStaff, async (_req, res) => {
     const users = await getAllUsers();
     return res.json(users);
   });
@@ -126,8 +147,10 @@ async function start() {
     app.all(["/api/sos-alerts", "/api/sos-alerts/:id/status"], requireAuth, mapBackend);
   }
 
-  app.get("/api/sos-alerts", requireAuth, async (_req, res) => {
-    const alerts = await getSOSAlerts();
+  app.get("/api/sos-alerts", requireAuth, async (req, res) => {
+    const user = await findUserById(req.session.userId!);
+    if (!user) return res.status(401).json({ message: "Not authenticated" });
+    const alerts = await getSOSAlerts(isStaff(user.role) ? undefined : user.id);
     return res.json(alerts);
   });
 
@@ -150,7 +173,7 @@ async function start() {
     return res.status(201).json(alert);
   });
 
-  app.patch("/api/sos-alerts/:id/status", requireAuth, async (req, res) => {
+  app.patch("/api/sos-alerts/:id/status", requireStaff, async (req, res) => {
     const { status, assigned_officer } = req.body;
     const alert = await updateSOSAlertStatus(parseInt(req.params.id as string), status, assigned_officer);
     if (!alert) return res.status(404).json({ message: "Alert not found" });
@@ -170,8 +193,10 @@ async function start() {
     app.all(["/api/escort-requests", "/api/escort-requests/:id/status"], requireAuth, mapBackend);
   }
 
-  app.get("/api/escort-requests", requireAuth, async (_req, res) => {
-    const requests = await getEscortRequests();
+  app.get("/api/escort-requests", requireAuth, async (req, res) => {
+    const user = await findUserById(req.session.userId!);
+    if (!user) return res.status(401).json({ message: "Not authenticated" });
+    const requests = await getEscortRequests(isStaff(user.role) ? undefined : user.id);
     return res.json(requests);
   });
 
@@ -194,122 +219,38 @@ async function start() {
     return res.status(201).json(request);
   });
 
-  app.patch("/api/escort-requests/:id/status", requireAuth, async (req, res) => {
+  app.patch("/api/escort-requests/:id/status", requireStaff, async (req, res) => {
     const { status, assigned_officer, eta } = req.body;
     const request = await updateEscortStatus(parseInt(req.params.id as string), status, assigned_officer, eta);
     if (!request) return res.status(404).json({ message: "Request not found" });
     return res.json(request);
   });
 
-  app.get("/api/starrez/config", requireAuth, async (_req, res) => {
-    const config = await getStarrezConfig();
-    return res.json(config || { base_url: "" });
+  app.get("/api/starrez/config", requireStaff, async (_req, res) => {
+    return res.json({ base_url: "", disabled: true });
   });
-
-  app.post("/api/starrez/config", requireAuth, async (req, res) => {
-    const { base_url } = req.body;
-    if (!base_url) {
-      return res.status(400).json({ message: "StarRez base URL is required" });
-    }
-    const normalizedUrl = base_url.replace(/\/+$/, "");
-    const config = await upsertStarrezConfig(normalizedUrl);
-    return res.json(config);
+  app.post("/api/starrez/config", requireStaff, async (_req, res) => {
+    return res.status(503).json({ message: "StarRez requires separately configured service credentials" });
   });
-
-  app.get("/api/starrez/incidents", requireAuth, async (req, res) => {
-    const config = await getStarrezConfig();
-    if (!config || !config.base_url) {
-      return res.json({ connected: false, data: [], message: "StarRez is not configured. Add your StarRez URL in Settings." });
-    }
-    const user = await findUserById(req.session.userId!);
-    if (!user) return res.status(401).json({ message: "User not found" });
-
-    const starrezPass = req.session.starrezPassword;
-    if (!starrezPass) {
-      return res.json({ connected: false, data: [], message: "Please log out and log back in so your credentials can be used for StarRez." });
-    }
-
-    try {
-      const starrezUrl = `${config.base_url}/services/select/IncidentReport`;
-      const credentials = Buffer.from(`${user.email}:${starrezPass}`).toString("base64");
-
-      const response = await fetch(starrezUrl, {
-        method: "GET",
-        headers: {
-          "Authorization": `Basic ${credentials}`,
-          "Accept": "application/json",
-          "Content-Type": "application/json",
-        },
-      });
-
-      if (!response.ok) {
-        const status = response.status;
-        if (status === 401 || status === 403) {
-          return res.json({ connected: false, data: [], message: "StarRez authentication failed. Check your credentials." });
-        }
-        return res.json({ connected: false, data: [], message: `StarRez returned error ${status}. Check your URL and try again.` });
-      }
-
-      const data = await response.json();
-      const incidents = Array.isArray(data) ? data : [];
-      return res.json({ connected: true, data: incidents, message: `${incidents.length} reports loaded from StarRez` });
-    } catch (error: unknown) {
-      const cause = error instanceof Error ? error.cause : undefined;
-      const code = cause && typeof cause === "object" && "code" in cause ? cause.code : undefined;
-      if (code === "ENOTFOUND" || code === "ECONNREFUSED") {
-        return res.json({ connected: false, data: [], message: "Cannot reach StarRez server. Check your URL." });
-      }
-      return res.json({ connected: false, data: [], message: `Connection error: ${(error instanceof Error ? error.message : "Request failed")}` });
-    }
+  app.get("/api/starrez/incidents", requireStaff, async (_req, res) => {
+    return res.status(503).json({ connected: false, data: [], message: "StarRez integration disabled pending secure configuration" });
   });
-
-  app.get("/api/starrez/test", requireAuth, async (req, res) => {
-    const config = await getStarrezConfig();
-    if (!config || !config.base_url) {
-      return res.json({ success: false, message: "StarRez URL not configured" });
-    }
-    const user = await findUserById(req.session.userId!);
-    if (!user) return res.status(401).json({ message: "User not found" });
-
-    const starrezPass = req.session.starrezPassword;
-    if (!starrezPass) {
-      return res.json({ success: false, message: "Please log out and log back in so your credentials can be used for StarRez." });
-    }
-
-    try {
-      const starrezUrl = `${config.base_url}/services/select/IncidentReport?_top=1`;
-      const credentials = Buffer.from(`${user.email}:${starrezPass}`).toString("base64");
-
-      const response = await fetch(starrezUrl, {
-        method: "GET",
-        headers: {
-          "Authorization": `Basic ${credentials}`,
-          "Accept": "application/json",
-        },
-      });
-
-      if (response.ok) {
-        return res.json({ success: true, message: "Connected to StarRez successfully" });
-      }
-      if (response.status === 401 || response.status === 403) {
-        return res.json({ success: false, message: "Authentication failed - check credentials" });
-      }
-      return res.json({ success: false, message: `StarRez returned status ${response.status}` });
-    } catch (error: unknown) {
-      return res.json({ success: false, message: `Cannot reach StarRez: ${(error instanceof Error ? error.message : "Request failed")}` });
-    }
+  app.get("/api/starrez/test", requireStaff, async (_req, res) => {
+    return res.status(503).json({ success: false, message: "StarRez integration disabled pending secure configuration" });
   });
 
   if (mapBackend) {
     app.all("/api/broadcast-alerts", requireAuth, mapBackend);
   }
 
-  app.get("/api/broadcast-alerts", requireAuth, async (_req, res) => {
-    const alerts = await getBroadcastAlerts();
+  app.get("/api/broadcast-alerts", requireAuth, async (req, res) => {
+    const actor = await findUserById(req.session.userId!);
+    if (!actor) return res.status(401).json({ message: "Not authenticated" });
+    const alerts = await getBroadcastAlerts(isStaff(actor.role));
     return res.json(alerts);
   });
 
-  app.post("/api/broadcast-alerts", requireAuth, async (req, res) => {
+  app.post("/api/broadcast-alerts", requireStaff, async (req, res) => {
     const { type, title, message, priority, target } = req.body;
     if (!type || !title || !message) {
       return res.status(400).json({ message: "Type, title, and message are required" });
@@ -330,22 +271,22 @@ async function start() {
     return res.status(201).json(alert);
   });
 
-  app.get("/api/notifications", requireAuth, async (_req, res) => {
+  app.get("/api/notifications", requireStaff, async (_req, res) => {
     const notifications = await getNotifications();
     return res.json(notifications);
   });
 
-  app.get("/api/notifications/count", requireAuth, async (_req, res) => {
+  app.get("/api/notifications/count", requireStaff, async (_req, res) => {
     const count = await getUnreadNotificationCount();
     return res.json({ count });
   });
 
-  app.post("/api/notifications/read-all", requireAuth, async (_req, res) => {
+  app.post("/api/notifications/read-all", requireStaff, async (_req, res) => {
     await markNotificationsRead();
     return res.json({ message: "All notifications marked as read" });
   });
 
-  app.patch("/api/notifications/:id/read", requireAuth, async (req, res) => {
+  app.patch("/api/notifications/:id/read", requireStaff, async (req, res) => {
     await markNotificationRead(parseInt(req.params.id as string));
     return res.json({ message: "Notification marked as read" });
   });
@@ -497,42 +438,57 @@ async function start() {
   });
 
   if (mapBackend) {
+    // FastAPI independently verifies the signed actor and scopes overlays to owners.
     app.get("/api/map/live-data", requireAuth, mapBackend);
   }
 
-  app.get("/api/map/live-data", requireAuth, async (_req, res) => {
-    const [alerts, patrols] = await Promise.all([
-      pool.query("SELECT id, student_name, location, lat, lng, type, status, created_at FROM sos_alerts WHERE status != 'resolved' AND lat IS NOT NULL AND lng IS NOT NULL"),
-      pool.query(`SELECT ps.id, ps.status, ps.started_at, u.name as student_name,
-        (SELECT pc.residence_name FROM patrol_checkins pc WHERE pc.session_id = ps.id AND pc.departure_at IS NULL ORDER BY pc.arrival_at DESC LIMIT 1) as current_residence
-        FROM patrol_sessions ps JOIN users u ON ps.assigned_student_id = u.id WHERE ps.status = 'active'`),
-    ]);
-    return res.json({
-      active_alerts: alerts.rows,
-      active_patrols: patrols.rows,
-    });
+  app.get("/api/map/live-data", requireAuth, async (req, res) => {
+    const actor = await findUserById(req.session.userId!);
+    if (!actor) return res.status(401).json({ message: "Not authenticated" });
+    const access = [isStaff(actor.role), actor.id];
+    const { rows } = await pool.query(`
+      SELECT
+      COALESCE((SELECT jsonb_agg(alert ORDER BY alert.created_at DESC, alert.id DESC)
+        FROM (SELECT a.id,a.student_name,a.location,a.lat,a.lng,a.type,a.status,a.created_at
+          FROM sos_alerts a
+          WHERE a.status <> 'resolved' AND a.lat BETWEEN -90 AND 90 AND a.lng BETWEEN -180 AND 180
+            AND ($1::boolean OR a.created_by = $2)) alert), '[]'::jsonb) AS active_alerts,
+      COALESCE((SELECT jsonb_agg(patrol ORDER BY patrol.started_at DESC, patrol.id DESC)
+        FROM (SELECT ps.id,ps.status,ps.started_at,u.name AS student_name,
+          (SELECT pc.residence_name FROM patrol_checkins pc
+            WHERE pc.session_id = ps.id AND pc.departure_at IS NULL
+              AND pc.arrival_at >= ps.started_at AND pc.arrival_at <= CURRENT_TIMESTAMP
+            ORDER BY pc.arrival_at DESC,pc.id DESC LIMIT 1) AS current_residence
+          FROM patrol_sessions ps JOIN users u ON u.id = ps.assigned_student_id
+          WHERE ps.status = 'active' AND ps.ended_at IS NULL AND ps.started_at <= CURRENT_TIMESTAMP
+            AND ps.max_duration_minutes > 0
+            AND ps.started_at + ps.max_duration_minutes * INTERVAL '1 minute' > CURRENT_TIMESTAMP
+            AND ($1::boolean OR ps.assigned_student_id = $2)) patrol), '[]'::jsonb) AS active_patrols
+    `, access);
+    return res.json(rows[0]);
   });
 
   if (mapBackend) {
     app.get("/api/dashboard/stats", requireAuth, mapBackend);
   }
 
-  app.get("/api/dashboard/stats", requireAuth, async (_req, res) => {
-    const [alerts, escorts, activePatrols] = await Promise.all([
-      pool.query("SELECT COUNT(*) as count FROM sos_alerts WHERE status != 'resolved'"),
-      pool.query("SELECT COUNT(*) as count FROM escort_requests WHERE status = 'pending'"),
-      getActivePatrolCount(),
-    ]);
-
-    const config = await getStarrezConfig();
-    const starrezConfigured = !!config?.base_url.trim();
-
-    return res.json({
-      active_alerts: parseInt(alerts.rows[0].count),
-      pending_escorts: parseInt(escorts.rows[0].count),
-      starrez_configured: starrezConfigured,
-      active_patrols: activePatrols,
-    });
+  app.get("/api/dashboard/stats", requireAuth, async (req, res) => {
+    const actor = await findUserById(req.session.userId!);
+    if (!actor) return res.status(401).json({ message: "Not authenticated" });
+    const { rows } = await pool.query(`
+      SELECT
+      (SELECT count(*)::int FROM sos_alerts
+        WHERE status <> 'resolved' AND ($1::boolean OR created_by = $2)) AS active_alerts,
+      (SELECT count(*)::int FROM escort_requests
+        WHERE status = 'pending' AND ($1::boolean OR created_by = $2)) AS pending_escorts,
+      (SELECT count(*)::int FROM patrol_sessions
+        WHERE status = 'active' AND ended_at IS NULL AND started_at <= CURRENT_TIMESTAMP
+          AND max_duration_minutes > 0
+          AND started_at + max_duration_minutes * INTERVAL '1 minute' > CURRENT_TIMESTAMP
+          AND ($1::boolean OR assigned_student_id = $2)) AS active_patrols,
+      false AS starrez_configured
+    `, [isStaff(actor.role), actor.id]);
+    return res.json(rows[0]);
   });
 
   if (isProduction) {

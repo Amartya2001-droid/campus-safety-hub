@@ -1,5 +1,4 @@
 import pg from "pg";
-import bcrypt from "bcryptjs";
 
 const pool = new pg.Pool({
   connectionString: process.env.DATABASE_URL,
@@ -176,25 +175,7 @@ export async function initDb() {
     );
   `);
 
-  const { rows } = await pool.query("SELECT COUNT(*) as count FROM users");
-  if (parseInt(rows[0].count) === 0) {
-    const hash = await bcrypt.hash("password", 10);
-    await pool.query(
-      `INSERT INTO users (name, email, role, password_hash) VALUES
-        ($1, $2, 'admin', $3),
-        ($4, $5, 'safety_official', $6),
-        ($7, $8, 'student', $9),
-        ($10, $11, 'faculty', $12)`,
-      [
-        "Amartya Karmakar", "amartyakarmakar@gmail.com", hash,
-        "Safety Officer", "amartyakarmakar@gmail.com", hash,
-        "Student User", "amartyakarmakar@gmail.com", hash,
-        "Faculty Member", "amartyakarmakar@gmail.com", hash,
-      ]
-    );
-    console.log("Seeded 4 default users");
-  }
-
+  // User provisioning is an administrative operation. Never seed shared credentials.
   const locCount = await pool.query("SELECT COUNT(*) as count FROM campus_locations");
   if (parseInt(locCount.rows[0].count) === 0) {
     await pool.query(`
@@ -330,8 +311,10 @@ export async function getAllUsers(): Promise<SafeUser[]> {
   return rows;
 }
 
-export async function getSOSAlerts(): Promise<SOSAlert[]> {
-  const { rows } = await pool.query("SELECT * FROM sos_alerts ORDER BY created_at DESC");
+export async function getSOSAlerts(ownerId?: number): Promise<SOSAlert[]> {
+  const { rows } = ownerId === undefined
+    ? await pool.query("SELECT * FROM sos_alerts ORDER BY created_at DESC")
+    : await pool.query("SELECT * FROM sos_alerts WHERE created_by = $1 ORDER BY created_at DESC", [ownerId]);
   return rows;
 }
 
@@ -352,8 +335,10 @@ export async function updateSOSAlertStatus(id: number, status: string, assignedO
   return rows[0] || null;
 }
 
-export async function getEscortRequests(): Promise<EscortRequest[]> {
-  const { rows } = await pool.query("SELECT * FROM escort_requests ORDER BY created_at DESC");
+export async function getEscortRequests(ownerId?: number): Promise<EscortRequest[]> {
+  const { rows } = ownerId === undefined
+    ? await pool.query("SELECT * FROM escort_requests ORDER BY created_at DESC")
+    : await pool.query("SELECT * FROM escort_requests WHERE created_by = $1 ORDER BY created_at DESC", [ownerId]);
   return rows;
 }
 
@@ -395,8 +380,8 @@ export async function upsertStarrezConfig(baseUrl: string): Promise<StarrezConfi
   return rows[0];
 }
 
-export async function getBroadcastAlerts(): Promise<BroadcastAlert[]> {
-  const { rows } = await pool.query("SELECT * FROM broadcast_alerts ORDER BY created_at DESC");
+export async function getBroadcastAlerts(staff: boolean): Promise<BroadcastAlert[]> {
+  const { rows } = await pool.query("SELECT * FROM broadcast_alerts WHERE $1::boolean OR target = 'All Users' ORDER BY created_at DESC", [staff]);
   return rows;
 }
 
