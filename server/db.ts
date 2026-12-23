@@ -380,8 +380,8 @@ export async function upsertStarrezConfig(baseUrl: string): Promise<StarrezConfi
   return rows[0];
 }
 
-export async function getBroadcastAlerts(): Promise<BroadcastAlert[]> {
-  const { rows } = await pool.query("SELECT * FROM broadcast_alerts ORDER BY created_at DESC");
+export async function getBroadcastAlerts(staff: boolean): Promise<BroadcastAlert[]> {
+  const { rows } = await pool.query("SELECT * FROM broadcast_alerts WHERE $1::boolean OR target = 'All Users' ORDER BY created_at DESC", [staff]);
   return rows;
 }
 

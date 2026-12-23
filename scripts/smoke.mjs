@@ -51,19 +51,13 @@ try {
       const me = await fetch(`${base}/api/me`, { headers });
       assert.equal(me.status, 200);
       assert.equal((await me.json()).id, userId);
-      assert.equal((await fetch(`${base}/api/dashboard/stats`, { headers })).status, 403);
-      await pool.query("UPDATE users SET role='safety_official' WHERE id=$1", [userId]);
-      try {
-        const summaryResponse = await fetch(`${base}/api/dashboard/stats`, { headers });
-        assert.equal(summaryResponse.status, 200);
-        const summary = await summaryResponse.json();
-        assert.equal(typeof summary.starrez_configured, 'boolean');
-        assert.equal(summary.starrez_connected, undefined);
-        for (const key of ['active_alerts', 'pending_escorts', 'active_patrols']) {
-          assert.ok(Number.isSafeInteger(summary[key]) && summary[key] >= 0);
-        }
-      } finally {
-        await pool.query("UPDATE users SET role='student' WHERE id=$1", [userId]);
+      const summaryResponse = await fetch(`${base}/api/dashboard/stats`, { headers });
+      assert.equal(summaryResponse.status, 200);
+      const summary = await summaryResponse.json();
+      assert.equal(typeof summary.starrez_configured, 'boolean');
+      assert.equal(summary.starrez_connected, undefined);
+      for (const key of ['active_alerts', 'pending_escorts', 'active_patrols']) {
+        assert.equal(summary[key], 0, "new student sees only their own counts");
       }
       if (process.env.FASTAPI_URL) {
         const endpoint = `${base}/api/campus-locations`;

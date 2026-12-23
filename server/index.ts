@@ -14,7 +14,7 @@ import {
   getBroadcastAlerts, createBroadcastAlert,
   getNotifications, getUnreadNotificationCount, createNotification, markNotificationsRead, markNotificationRead,
   getPatrolSessions, createPatrolSession, acceptPatrolSession, declinePatrolSession,
-  endPatrolSession, getPatrolCheckins, createPatrolCheckin, departPatrolCheckin, getActivePatrolCount,
+  endPatrolSession, getPatrolCheckins, createPatrolCheckin, departPatrolCheckin,
   getCampusLocations, createCampusLocation, updateCampusLocation, deleteCampusLocation,
 } from "./db.js";
 
@@ -241,8 +241,10 @@ async function start() {
     app.all("/api/broadcast-alerts", requireAuth, mapBackend);
   }
 
-  app.get("/api/broadcast-alerts", requireAuth, async (_req, res) => {
-    const alerts = await getBroadcastAlerts();
+  app.get("/api/broadcast-alerts", requireAuth, async (req, res) => {
+    const actor = await findUserById(req.session.userId!);
+    if (!actor) return res.status(401).json({ message: "Not authenticated" });
+    const alerts = await getBroadcastAlerts(isStaff(actor.role));
     return res.json(alerts);
   });
 
@@ -434,41 +436,57 @@ async function start() {
   });
 
   if (mapBackend) {
-    app.get("/api/map/live-data", requireStaff, mapBackend);
+    // FastAPI independently verifies the signed actor and scopes overlays to owners.
+    app.get("/api/map/live-data", requireAuth, mapBackend);
   }
 
-  app.get("/api/map/live-data", requireStaff, async (_req, res) => {
-    const [alerts, patrols] = await Promise.all([
-      pool.query("SELECT id, student_name, location, lat, lng, type, status, created_at FROM sos_alerts WHERE status != 'resolved' AND lat IS NOT NULL AND lng IS NOT NULL"),
-      pool.query(`SELECT ps.id, ps.status, ps.started_at, u.name as student_name,
-        (SELECT pc.residence_name FROM patrol_checkins pc WHERE pc.session_id = ps.id AND pc.departure_at IS NULL ORDER BY pc.arrival_at DESC LIMIT 1) as current_residence
-        FROM patrol_sessions ps JOIN users u ON ps.assigned_student_id = u.id WHERE ps.status = 'active'`),
-    ]);
-    return res.json({
-      active_alerts: alerts.rows,
-      active_patrols: patrols.rows,
-    });
+  app.get("/api/map/live-data", requireAuth, async (req, res) => {
+    const actor = await findUserById(req.session.userId!);
+    if (!actor) return res.status(401).json({ message: "Not authenticated" });
+    const access = [isStaff(actor.role), actor.id];
+    const { rows } = await pool.query(`
+      SELECT
+      COALESCE((SELECT jsonb_agg(alert ORDER BY alert.created_at DESC, alert.id DESC)
+        FROM (SELECT a.id,a.student_name,a.location,a.lat,a.lng,a.type,a.status,a.created_at
+          FROM sos_alerts a
+          WHERE a.status <> 'resolved' AND a.lat BETWEEN -90 AND 90 AND a.lng BETWEEN -180 AND 180
+            AND ($1::boolean OR a.created_by = $2)) alert), '[]'::jsonb) AS active_alerts,
+      COALESCE((SELECT jsonb_agg(patrol ORDER BY patrol.started_at DESC, patrol.id DESC)
+        FROM (SELECT ps.id,ps.status,ps.started_at,u.name AS student_name,
+          (SELECT pc.residence_name FROM patrol_checkins pc
+            WHERE pc.session_id = ps.id AND pc.departure_at IS NULL
+              AND pc.arrival_at >= ps.started_at AND pc.arrival_at <= CURRENT_TIMESTAMP
+            ORDER BY pc.arrival_at DESC,pc.id DESC LIMIT 1) AS current_residence
+          FROM patrol_sessions ps JOIN users u ON u.id = ps.assigned_student_id
+          WHERE ps.status = 'active' AND ps.ended_at IS NULL AND ps.started_at <= CURRENT_TIMESTAMP
+            AND ps.max_duration_minutes > 0
+            AND ps.started_at + ps.max_duration_minutes * INTERVAL '1 minute' > CURRENT_TIMESTAMP
+            AND ($1::boolean OR ps.assigned_student_id = $2)) patrol), '[]'::jsonb) AS active_patrols
+    `, access);
+    return res.json(rows[0]);
   });
 
   if (mapBackend) {
-    app.get("/api/dashboard/stats", requireStaff, mapBackend);
+    app.get("/api/dashboard/stats", requireAuth, mapBackend);
   }
 
-  app.get("/api/dashboard/stats", requireStaff, async (_req, res) => {
-    const [alerts, escorts, activePatrols] = await Promise.all([
-      pool.query("SELECT COUNT(*) as count FROM sos_alerts WHERE status != 'resolved'"),
-      pool.query("SELECT COUNT(*) as count FROM escort_requests WHERE status = 'pending'"),
-      getActivePatrolCount(),
-    ]);
-
-    const starrezConfigured = false;
-
-    return res.json({
-      active_alerts: parseInt(alerts.rows[0].count),
-      pending_escorts: parseInt(escorts.rows[0].count),
-      starrez_configured: starrezConfigured,
-      active_patrols: activePatrols,
-    });
+  app.get("/api/dashboard/stats", requireAuth, async (req, res) => {
+    const actor = await findUserById(req.session.userId!);
+    if (!actor) return res.status(401).json({ message: "Not authenticated" });
+    const { rows } = await pool.query(`
+      SELECT
+      (SELECT count(*)::int FROM sos_alerts
+        WHERE status <> 'resolved' AND ($1::boolean OR created_by = $2)) AS active_alerts,
+      (SELECT count(*)::int FROM escort_requests
+        WHERE status = 'pending' AND ($1::boolean OR created_by = $2)) AS pending_escorts,
+      (SELECT count(*)::int FROM patrol_sessions
+        WHERE status = 'active' AND ended_at IS NULL AND started_at <= CURRENT_TIMESTAMP
+          AND max_duration_minutes > 0
+          AND started_at + max_duration_minutes * INTERVAL '1 minute' > CURRENT_TIMESTAMP
+          AND ($1::boolean OR assigned_student_id = $2)) AS active_patrols,
+      false AS starrez_configured
+    `, [isStaff(actor.role), actor.id]);
+    return res.json(rows[0]);
   });
 
   if (isProduction) {
